@@ -21,6 +21,7 @@ export const viewport: Viewport = {
  * ključne reči, opciona Google Search Console verifikacija preko env.
  * Svi stringovi vidljivi korisnicima sajta = engleski.
  */
+const SITE_URL = "https://www.medexnews.com";
 const siteUrl = getSiteUrl();
 
 const defaultTitle = "MedExNews — Science & Cardiology Analysis";
@@ -28,7 +29,7 @@ const defaultDescription =
   "Expert-reviewed context on evidence-based cardiology, personalized medicine, and AI in healthcare. Educational analysis—not a substitute for your physician.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(siteUrl),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: defaultTitle,
     template: "%s | MedExNews",
@@ -65,7 +66,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     locale: "en_US",
-    url: siteUrl,
+    url: SITE_URL,
     siteName: "MedExNews",
     title: defaultTitle,
     description: defaultDescription,
