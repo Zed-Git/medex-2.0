@@ -97,7 +97,9 @@ export async function submitMedicalRequest(formData: FormData) {
     // --- [DODATO U ZLATNI STANDARD] ---
     // Pakovanje PhD polja u medical_note za admin + PDF sekciju A.
     // [IZMENA vs Zlatni standard 2026] Uklonjeni naslov „PHD CLINICAL REPORT“ i crtice — PDF ostaje čistiji.
-    const formattedPhDNote = anamnesis
+    const formattedPhDNote = anamnesis?.caseDescription
+      ? "HYPOTHETICAL CASE:\n" + anamnesis.caseDescription
+      : anamnesis
       ? `AGE: ${anamnesis.age} | SEX: ${anamnesis.sex}
 CHEST PAIN: ${anamnesis.chestPain || 'N/A'}
 RISK FACTORS: ${anamnesis.riskFactors || 'N/A'}

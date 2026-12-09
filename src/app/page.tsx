@@ -7,7 +7,6 @@ import { submitMedicalRequest } from "./actions";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
-import type { AnamnesisData } from "@/components/RequestAnalysisForm";
 
 // Cloudflare Turnstile — third-party widget, only rendered when siteKey is configured.
 // Dynamic + ssr:false avoids bundling it into the initial chunk and prevents SSR issues.
@@ -16,29 +15,6 @@ const Turnstile = dynamic(
   { ssr: false },
 );
 
-// [note.txt — performanse] Teške komponente tek kad treba: manji početni bundle na mobilnom.
-const FileUpload = dynamic(
-  () => import("@/components/FileUpload").then((m) => m.FileUpload),
-  {
-    loading: () => (
-      <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-[10px] font-black uppercase tracking-widest text-slate-400">
-        Preparing upload…
-      </div>
-    ),
-  },
-);
-
-const RequestAnalysisForm = dynamic(
-  () => import("@/components/RequestAnalysisForm"),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex min-h-[200px] items-center justify-center p-8 text-sm font-bold uppercase tracking-widest text-slate-500">
-        Loading form…
-      </div>
-    ),
-  },
-);
 import { FEATURED_ANALYSES } from "@/lib/featured-analyses";
 import {
   ArrowDown,
@@ -124,10 +100,12 @@ export default function LandingPage() {
   >("idle");
   const [urgency, setUrgency] = useState("Basic");
   const [isAgreed, setIsAgreed] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
   const [showAnamneza, setShowAnamneza] = useState(false);
   const [anamnezaDone, setAnamnezaDone] = useState(false);
-  const [anamnezaData, setAnamnezaData] = useState<AnamnesisData | null>(null);
+  const [anamnezaData, setAnamnezaData] = useState<{
+    caseDescription: string;
+  } | null>(null);
+  const [caseDraft, setCaseDraft] = useState("");
   // [DODATO vs Zlatni standard] Kontrolisana polja — sprečava gubitak unosa ako korisnik pokuša submit bez anamneze.
   const [patientName, setPatientName] = useState("");
   const [email, setEmail] = useState("");
@@ -302,7 +280,7 @@ export default function LandingPage() {
     // [IZMENA vs Zlatni standard] Ne koristimo alert() — prikazujemo poruku iznad forme i skrolujemo do nje.
     if (!anamnezaDone || !anamnezaData) {
       setFormValidationError(
-        "Please complete the “Fill Your Medical Anamnesis” section before submitting your request.",
+        "Please complete the “Explain detailed your hypothetical case” section before submitting your request.",
       );
       formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
@@ -319,7 +297,6 @@ export default function LandingPage() {
     setSubmitError(null);
     setFormValidationError(null);
     formData.append("medicalAnamnesis", JSON.stringify(anamnezaData));
-    if (file) formData.append("medicalFile", file);
     // [DODATO — Turnstile] Proslijedi token serveru radi verifikacije
     formData.append("turnstileToken", turnstileToken || "");
 
@@ -394,10 +371,10 @@ export default function LandingPage() {
       setPhone("");
       setUrgency("Basic");
       setIsAgreed(false);
-      setFile(null);
       setShowAnamneza(false);
       setAnamnezaDone(false);
       setAnamnezaData(null);
+      setCaseDraft("");
       setFormValidationError(null);
       setSubmitError(null);
       // [DODATO — Turnstile] Resetuj CAPTCHA token pri novom zahtjevu
@@ -614,11 +591,11 @@ export default function LandingPage() {
       <section ref={formRef} className="max-w-5xl mx-auto p-1 my-10 text-left">
         <div className="bg-white/85 backdrop-blur-md rounded-[40px] shadow-2xl overflow-hidden border border-white/50">
           {/* Note Banner */}
-          <div className="bg-red-50 border-b border-red-100 p-4 flex items-center justify-center gap-4 text-center text-slate-900">
+          <div className="bg-white border-b border-red-100 p-4 flex items-center justify-center gap-4 text-center text-slate-900">
             <div className="bg-[#E31E24] text-white w-7 h-7 flex items-center justify-center rounded-full font-black text-xs shrink-0 animate-pulse">
               !
             </div>
-            <p className="text-[#E31E24] font-black text-[10px] uppercase italic leading-tight tracking-tight">
+            <p className="text-[#E31E24] font-black text-xs uppercase italic leading-tight tracking-tight">
               Note: MedExNews does not provide MEDICAL ADVICES, DIAGNOSIS OR
               TREATMENT. If you think that you have emergency medical problem,
               ask your physician without any delay, call 911 or dial respective
@@ -648,8 +625,8 @@ export default function LandingPage() {
               </div>
               <div className="space-y-3 w-full pt-4 border-t border-white/10 text-[10px] font-black uppercase italic tracking-widest">
                 <div className="flex items-center justify-center gap-2">
-                  <ShieldCheck className="text-red-400" size={16} /> Secure &
-                  Confidential
+                  <ShieldCheck className="text-red-400" size={16} /> Privacy
+                  Policy
                 </div>
                 <div className="flex items-center justify-center gap-2">
                   <Activity className="text-green-400" size={16} /> PhD Expert
@@ -722,7 +699,7 @@ export default function LandingPage() {
                 </div>
                 <div className="border-b-2 border-slate-50 pb-2 flex flex-col">
                   <label htmlFor="urgency-level" className="text-[10px] font-black uppercase text-slate-600 italic mb-1">
-                    Urgency Level <span className="text-red-500">*</span>
+                    Review type <span className="text-red-500">*</span>
                   </label>
                   <select
                     id="urgency-level"
@@ -750,36 +727,26 @@ export default function LandingPage() {
               <div className="py-2">
                 <button
                   type="button"
-                  onClick={() => setShowAnamneza(true)}
+                  onClick={() => {
+                    if (anamnezaData) setCaseDraft(anamnezaData.caseDescription);
+                    setShowAnamneza(true);
+                  }}
                   className={`touch-manipulation w-full flex items-center justify-between p-5 rounded-2xl border-2 transition-all group ${anamnezaDone ? "bg-emerald-50 border-emerald-500 text-emerald-700" : "bg-blue-50 border-[#2E5481] text-[#2E5481]"}`}
                 >
                   <span className="font-black uppercase italic tracking-widest text-xs">
                     {anamnezaDone ? (
-                      "MEDICAL DATA SAVED"
+                      "CASE SAVED"
                     ) : (
                       <>
-                        FILL YOUR MEDICAL ANAMNESIS{" "}
-                        <span className="text-[#E31E24] font-black">*</span>
+                        EXPLAIN DETAILED YOUR HYPOTHETICAL CASE{" "}
+                        <span className="text-[#E31E24] font-black text-xl leading-none align-middle">
+                          *
+                        </span>
                       </>
                     )}
                   </span>
                   <ArrowRight size={18} />
                 </button>
-              </div>
-
-              {/* RESTAURIRAN UPLOAD PROSTOR (Problem 6) */}
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase text-[#2E5481] italic block tracking-widest">
-                  Attach Clinical Findings (Optional)
-                </label>
-                <div className="bg-slate-50 rounded-2xl p-6 border-2 border-dashed border-slate-200 text-center hover:border-[#2E5481] transition-all">
-                  <FileUpload onFileSelect={(f) => setFile(f)} />
-                  <div className="mt-4">
-                    <p className="text-[8px] font-bold text-slate-500 uppercase italic">
-                      PNG, JPG, PDF or MP4 | Max Size: 50MB
-                    </p>
-                  </div>
-                </div>
               </div>
 
               <div className="pt-4 border-t border-slate-50 text-left">
@@ -953,21 +920,35 @@ export default function LandingPage() {
             >
               <button
                 type="button"
-                aria-label="Close medical anamnesis form"
+                aria-label="Close hypothetical case form"
                 onClick={() => setShowAnamneza(false)}
                 className="absolute top-6 right-6 p-3 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-[#E31E24] z-50"
               >
                 <X size={32} />
               </button>
-              <span id="anamnesis-modal-title" className="sr-only">Medical Anamnesis Form</span>
-              <div className="p-2">
-                <RequestAnalysisForm
-                  onSave={(data) => {
-                    setAnamnezaData(data);
+              <span id="anamnesis-modal-title" className="sr-only">Hypothetical case description</span>
+              <div className="p-8 pt-24 space-y-4">
+                <textarea
+                  rows={8}
+                  value={caseDraft}
+                  onChange={(e) => setCaseDraft(e.target.value)}
+                  aria-labelledby="anamnesis-modal-title"
+                  placeholder="Describe a hypothetical or fully anonymized case. Do not enter names, dates of birth, addresses, record numbers or any real person's details."
+                  className="w-full rounded-2xl border-2 border-slate-200 p-4 text-sm text-slate-800 placeholder:text-slate-400 outline-none focus:border-[#2E5481]"
+                />
+                <button
+                  type="button"
+                  disabled={!caseDraft.trim()}
+                  onClick={() => {
+                    setAnamnezaData({ caseDescription: caseDraft.trim() });
                     setAnamnezaDone(true);
+                    setFormValidationError(null);
                     setShowAnamneza(false);
                   }}
-                />
+                  className="touch-manipulation w-full bg-[#2E5481] text-white font-black py-4 rounded-2xl uppercase tracking-widest text-sm hover:bg-blue-900 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Save &amp; Return to Form
+                </button>
               </div>
             </motion.div>
           </div>
