@@ -192,9 +192,19 @@ const MedicalReportPDF = ({
 
       {/* --- [SUB-BLOCK: SECTION A - ANAMNESIS] --- */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>A) PATIENT ANAMNESIS & DATA</Text>
+        <Text style={styles.sectionTitle}>
+          {(patient.medical_note || "").startsWith("HYPOTHETICAL CASE:")
+            ? "A) HYPOTHETICAL CASE"
+            : "A) PATIENT ANAMNESIS & DATA"}
+        </Text>
         <View style={styles.contentBox}>
-          <Text>{stripLegacyPhdHeader(patient.medical_note || "")}</Text>
+          <Text>
+            {(patient.medical_note || "").startsWith("HYPOTHETICAL CASE:")
+              ? (patient.medical_note || "")
+                  .slice("HYPOTHETICAL CASE:".length)
+                  .replace(/^\s+/, "")
+              : stripLegacyPhdHeader(patient.medical_note || "")}
+          </Text>
         </View>
       </View>
 
