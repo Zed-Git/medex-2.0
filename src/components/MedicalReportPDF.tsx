@@ -13,6 +13,8 @@
 
 import React from "react";
 import { Page, Text, View, Document, StyleSheet } from "@react-pdf/renderer";
+import MedicalReportV2PDF from "./MedicalReportV2PDF";
+import { isPackedReport } from "../lib/report-sections";
 
 // [Pomoćna funkcija] Stari zapisi u bazi još uvek mogu imati „PHD CLINICAL REPORT“ + crtice — skidamo to samo za prikaz u PDF-u.
 function stripLegacyPhdHeader(note: string): string {
@@ -141,7 +143,7 @@ const styles = StyleSheet.create({
 
 // --- [FUNCTIONAL BLOCK: MAIN COMPONENT] ---
 // [ZLATNI STANDARD + DODATO: korištenje "mode" za PREVIEW indikator]
-const MedicalReportPDF = ({
+const LegacyReportPDF = ({
   patient,
   analysis,
   recommendation,
@@ -282,5 +284,11 @@ const MedicalReportPDF = ({
     </Page>
   </Document>
 );
+
+// New reports (packed boxes) use template v2; every other report keeps the layout above.
+const MedicalReportPDF = (props: MedicalReportPDFProps) =>
+  isPackedReport(props.analysis)
+    ? MedicalReportV2PDF(props)
+    : LegacyReportPDF(props);
 
 export default MedicalReportPDF;

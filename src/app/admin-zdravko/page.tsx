@@ -26,12 +26,23 @@ import {
   CheckCircle, Activity, Lock, PlayCircle, Send, CreditCard, Layout, FileEdit
 } from "lucide-react"; 
 import dynamic from 'next/dynamic';
+import { buildReportId, packReport, type ReportBoxes } from "@/lib/report-sections";
 
 // --- DYNAMIC COMPONENT: PDF BUTTON ---
 const PDFButton = dynamic(() => import('@/components/PDFButton'), { 
   ssr: false,
   loading: () => <span className="text-slate-400 text-[10px] italic font-black">Syncing...</span>
 });
+
+// Report boxes B–F of the PDF; section A comes from the request, G is fixed text.
+const EMPTY_BOXES: ReportBoxes = { b: "", c: "", d: "", e: "", f: "" };
+const REPORT_BOXES: { key: keyof ReportBoxes; label: string; height: string }[] = [
+  { key: "b", label: "B) What the published evidence says (required)", height: "h-40" },
+  { key: "c", label: "C) Scenarios from the literature", height: "h-32" },
+  { key: "d", label: "D) Key points and limits of the evidence", height: "h-32" },
+  { key: "e", label: "E) Questions for a physician", height: "h-24" },
+  { key: "f", label: "F) References", height: "h-24" },
+];
 
 // --- INTERFACES ---
 interface PatientRequest {
@@ -93,9 +104,8 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(false);
 
   // CLINICAL ENTRY STATES
-  const [analysis, setAnalysis] = useState("");
-  const [recommendation, setRecommendation] = useState("");
-  const [references, setReferences] = useState("");
+  const [boxes, setBoxes] = useState<ReportBoxes>(EMPTY_BOXES);
+  const [reportPrice, setReportPrice] = useState({ requestId: 0, price: "" });
   const [isSending, setIsSending] = useState(false);
 
   // --- CMS STATES ---
@@ -493,6 +503,42 @@ export default function AdminDashboard() {
     return payload.url;
   }
 
+  // Price shown in the PDF preview: read fresh from the saved pricing when a case is opened.
+  useEffect(() => {
+    if (!selectedPatient) return;
+    const { id, urgency_level } = selectedPatient;
+    let cancelled = false;
+    void supabase
+      .from("site_config")
+      .select("value")
+      .eq("key", "pricing")
+      .single()
+      .then(({ data }) => {
+        const value = data?.value as { normal?: string; priority?: string } | undefined;
+        const usd = Number.parseFloat(
+          (urgency_level === "Extended" ? value?.priority : value?.normal) ?? "",
+        );
+        if (!cancelled && usd > 0) {
+          setReportPrice({ requestId: id, price: `$${usd.toFixed(0)} USD` });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPatient]);
+
+  // The five boxes are stored in the three existing report columns.
+  const { analysis, recommendation, references } = selectedPatient
+    ? packReport(
+        {
+          id: buildReportId(selectedPatient.created_at, selectedPatient.id),
+          level: selectedPatient.urgency_level === "Extended" ? "EXTENDED" : "BASIC",
+          price: reportPrice.requestId === selectedPatient.id ? reportPrice.price : "",
+        },
+        boxes,
+      )
+    : { analysis: "", recommendation: "", references: "" };
+
   /* --- CELINA 3: MEDICAL WORKFLOW & EMAIL --- */
   const handleSendReport = async () => {
     if (!selectedPatient) return;
@@ -716,7 +762,7 @@ export default function AdminDashboard() {
                       </span>
                     </td>
                     <td className="p-8 text-right">
-                      <button onClick={() => { setSelectedPatient(r); setAnalysis(""); setRecommendation(""); setReferences(""); }} className="px-8 py-3 bg-[#2E5481] text-white text-[11px] rounded-2xl font-black uppercase shadow-lg hover:scale-105 transition-all">Analyze Case</button>
+                      <button onClick={() => { setSelectedPatient(r); setBoxes(EMPTY_BOXES); }} className="px-8 py-3 bg-[#2E5481] text-white text-[11px] rounded-2xl font-black uppercase shadow-lg hover:scale-105 transition-all">Analyze Case</button>
                     </td>
                   </tr>
                 ))}
@@ -1120,9 +1166,16 @@ export default function AdminDashboard() {
               </div>
 
               <div className="space-y-4">
-                <textarea className="w-full p-6 bg-slate-50 border-2 border-slate-100 rounded-[30px] h-40 outline-none focus:border-[#2E5481] font-bold text-sm shadow-inner" placeholder="Step 1: Clinical Findings..." value={analysis} onChange={(e) => setAnalysis(e.target.value)} />
-                <textarea className="w-full p-6 bg-slate-50 border-2 border-slate-100 rounded-[30px] h-32 outline-none focus:border-[#2E5481] font-bold text-sm shadow-inner" placeholder="Step 2: Recommendations..." value={recommendation} onChange={(e) => setRecommendation(e.target.value)} />
-                <textarea className="w-full p-4 bg-slate-50 border-2 border-red-50 rounded-[20px] h-24 outline-none focus:border-[#2E5481] font-medium text-xs italic shadow-inner" placeholder="Step 3: References..." value={references} onChange={(e) => setReferences(e.target.value)} />
+                {REPORT_BOXES.map(({ key, label, height }) => (
+                  <textarea
+                    key={key}
+                    aria-label={label}
+                    placeholder={`${label}...`}
+                    value={boxes[key]}
+                    onChange={(e) => setBoxes((prev) => ({ ...prev, [key]: e.target.value }))}
+                    className={`w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-[24px] ${height} outline-none focus:border-[#2E5481] font-medium text-sm shadow-inner`}
+                  />
+                ))}
               </div>
             </div>
 
