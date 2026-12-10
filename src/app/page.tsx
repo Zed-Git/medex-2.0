@@ -588,7 +588,7 @@ export default function LandingPage() {
       </section>
 
       {/* REQUEST FORM */}
-      <section ref={formRef} className="max-w-5xl mx-auto p-1 my-10 text-left">
+      <section ref={formRef} className="max-w-5xl mx-auto p-1 my-10 text-left scroll-mt-[calc(max(1rem,env(safe-area-inset-top))+4.5rem)]">
         <div className="bg-white/85 backdrop-blur-md rounded-[40px] shadow-2xl overflow-hidden border border-white/50">
           {/* Note Banner */}
           <div className="bg-white border-b border-red-100 p-4 flex items-center justify-center gap-4 text-center text-slate-900">
