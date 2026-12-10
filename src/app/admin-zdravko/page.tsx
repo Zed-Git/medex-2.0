@@ -1162,7 +1162,7 @@ export default function AdminDashboard() {
               <button onClick={() => setSelectedPatient(null)} className="bg-white/10 p-3 rounded-full hover:bg-red-500 transition-all leading-none"><X size={24}/></button>
             </div>
 
-            <div className="p-10 grid grid-cols-1 lg:grid-cols-2 gap-10 overflow-y-auto text-left">
+            <div className="p-10 grid grid-cols-1 gap-10 overflow-y-auto text-left">
               <div className="space-y-8">
                 <div className="p-8 bg-slate-50 rounded-[35px] border-2 border-dashed border-slate-200 text-left">
                   <p className="text-[11px] font-black text-[#E31E24] uppercase mb-4 italic tracking-widest leading-none">PhD Anamnesis Record:</p>
