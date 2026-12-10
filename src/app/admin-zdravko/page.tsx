@@ -23,7 +23,7 @@ import React, {
 import { supabase } from "@/lib/supabase"; 
 import { 
   X, Users, Clock, DollarSign, 
-  CheckCircle, Activity, Lock, PlayCircle, Send, CreditCard, Layout, FileEdit
+  CheckCircle, Activity, Lock, Send, CreditCard, Layout, FileEdit
 } from "lucide-react"; 
 import dynamic from 'next/dynamic';
 import { buildReportId, packReport, type ReportBoxes } from "@/lib/report-sections";
@@ -43,6 +43,24 @@ const REPORT_BOXES: { key: keyof ReportBoxes; label: string; height: string }[] 
   { key: "e", label: "E) Questions for a physician", height: "h-24" },
   { key: "f", label: "F) References", height: "h-24" },
 ];
+
+// Current fee for the report preview, e.g. "$35 USD"; "" if missing or not readable.
+async function loadReportPrice(urgencyLevel: string): Promise<string> {
+  try {
+    const { data } = await supabase
+      .from("site_config")
+      .select("value")
+      .eq("key", "pricing")
+      .single();
+    const value = data?.value as { normal?: string; priority?: string } | undefined;
+    const usd = Number.parseFloat(
+      (urgencyLevel === "Extended" ? value?.priority : value?.normal) ?? "",
+    );
+    return usd > 0 ? `$${usd.toFixed(0)} USD` : "";
+  } catch {
+    return "";
+  }
+}
 
 // --- INTERFACES ---
 interface PatientRequest {
@@ -508,20 +526,11 @@ export default function AdminDashboard() {
     if (!selectedPatient) return;
     const { id, urgency_level } = selectedPatient;
     let cancelled = false;
-    void supabase
-      .from("site_config")
-      .select("value")
-      .eq("key", "pricing")
-      .single()
-      .then(({ data }) => {
-        const value = data?.value as { normal?: string; priority?: string } | undefined;
-        const usd = Number.parseFloat(
-          (urgency_level === "Extended" ? value?.priority : value?.normal) ?? "",
-        );
-        if (!cancelled && usd > 0) {
-          setReportPrice({ requestId: id, price: `$${usd.toFixed(0)} USD` });
-        }
-      });
+    void loadReportPrice(urgency_level).then((price) => {
+      if (!cancelled && price) {
+        setReportPrice({ requestId: id, price });
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -544,6 +553,21 @@ export default function AdminDashboard() {
     if (!selectedPatient) return;
     setIsSending(true);
     try {
+      // The price is read again here so a report is never sent without it.
+      const price = await loadReportPrice(selectedPatient.urgency_level);
+      if (!price) {
+        alert("Price could not be loaded. Report NOT sent. Please try again.");
+        return; // `finally` resets isSending
+      }
+      const packed = packReport(
+        {
+          id: buildReportId(selectedPatient.created_at, selectedPatient.id),
+          level: selectedPatient.urgency_level === "Extended" ? "EXTENDED" : "BASIC",
+          price,
+        },
+        boxes,
+      );
+
       // [IZMENA 2026] Server čuva ekspertni tekst, generiše preview PDF, šalje DRUGI mejl pacijentu
       // (link ka /success + plaćanje). Prvi mejl ostaje samo potvrda prijema — bez plaćanja.
       const emailRes = await fetch("/api/finalize-expert-report", {
@@ -551,9 +575,9 @@ export default function AdminDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           requestId: selectedPatient.id,
-          analysis,
-          recommendation,
-          references,
+          analysis: packed.analysis,
+          recommendation: packed.recommendation,
+          references: packed.references,
         }),
       });
 
@@ -1134,7 +1158,7 @@ export default function AdminDashboard() {
         <div className="fixed inset-0 bg-slate-900/90 backdrop-blur-xl flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-[50px] shadow-2xl w-full max-w-6xl overflow-hidden flex flex-col max-h-[95vh] border-4 border-[#2E5481] animate-in zoom-in-95 duration-300">
             <div className="p-8 bg-[#2E5481] text-white flex justify-between items-center leading-none">
-              <h2 className="text-2xl font-black uppercase italic tracking-tighter">Diagnostic Lab: {selectedPatient.patient_name}</h2>
+              <h2 className="text-2xl font-black uppercase italic tracking-tighter">Scientists/Experts Analysis: {selectedPatient.patient_name}</h2>
               <button onClick={() => setSelectedPatient(null)} className="bg-white/10 p-3 rounded-full hover:bg-red-500 transition-all leading-none"><X size={24}/></button>
             </div>
 
@@ -1145,23 +1169,6 @@ export default function AdminDashboard() {
                   <div className="text-sm font-medium leading-relaxed text-slate-600 max-h-64 overflow-y-auto bg-white p-6 rounded-2xl border border-slate-100 shadow-inner">
                     {selectedPatient.medical_note || "Data missing."}
                   </div>
-                </div>
-
-                <div className="bg-[#E1EBF5] p-6 rounded-[30px] border-2 border-blue-100 flex items-center justify-between">
-                   <div><p className="text-[10px] font-black text-[#2E5481] uppercase tracking-widest">Clinical Media</p></div>
-                   <button 
-                    onClick={() => {
-                      const url = selectedPatient.file_url;
-                      if (url && url !== "N/A" && url.trim() !== "" && url.startsWith('http')) {
-                        window.open(url, '_blank');
-                      } else {
-                        alert("No clinical upload found.");
-                      }
-                    }}
-                    className="flex items-center gap-2 bg-[#2E5481] text-white px-6 py-3 rounded-2xl font-black uppercase text-[10px] hover:bg-blue-900 transition-all shadow-md"
-                   >
-                     <PlayCircle size={16}/> View Media
-                   </button>
                 </div>
               </div>
 
