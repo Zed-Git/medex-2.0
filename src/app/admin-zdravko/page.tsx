@@ -21,8 +21,7 @@ import React, {
   useState,
   useMemo,
 } from "react";
-import { supabase } from "@/lib/supabase"; 
-import { 
+import {
   X, Users, Clock, DollarSign, 
   CheckCircle, Activity, Lock, Send, CreditCard, Layout, FileEdit
 } from "lucide-react"; 
@@ -45,15 +44,29 @@ const REPORT_BOXES: { key: keyof ReportBoxes; label: string; height: string }[] 
   { key: "f", label: "F) References", height: "h-24" },
 ];
 
+// Calls an Admin server route. A 401 means the session cookie is missing or expired.
+async function adminFetch(
+  input: string,
+  init?: RequestInit,
+  onExpired?: () => void,
+): Promise<Response> {
+  const res = await fetch(input, { cache: "no-store", ...init });
+  if (res.status === 401) onExpired?.();
+  return res;
+}
+
 // Current fee for the report preview, e.g. "$35 USD"; "" if missing or not readable.
-async function loadReportPrice(urgencyLevel: string): Promise<string> {
+async function loadReportPrice(
+  urgencyLevel: string,
+  onExpired?: () => void,
+): Promise<string> {
   try {
-    const { data } = await supabase
-      .from("site_config")
-      .select("value")
-      .eq("key", "pricing")
-      .single();
-    const value = data?.value as { normal?: string; priority?: string } | undefined;
+    const res = await adminFetch("/api/admin/config?key=pricing", undefined, onExpired);
+    if (!res.ok) return "";
+    const data = (await res.json()) as { value?: unknown } | null;
+    const value = (data?.value ?? undefined) as
+      | { normal?: string; priority?: string }
+      | undefined;
     const usd = Number.parseFloat(
       (urgencyLevel === "Extended" ? value?.priority : value?.normal) ?? "",
     );
@@ -197,41 +210,71 @@ export default function AdminDashboard() {
     termsOfPayment: "",
   });
 
+  /** Set when the session expires, so logging in again does not overwrite typed text. */
+  const keepTypedDataRef = useRef(false);
+  /** True once the page has loaded its data at least once. */
+  const dataLoadedRef = useRef(false);
+
+  /** The server refused the session cookie: ask for the PIN again. */
+  const handleSessionExpired = useCallback((keepTyped = true) => {
+    keepTypedDataRef.current = keepTyped;
+    try {
+      sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    setIsLoggedIn(false);
+    setPassInput("");
+    setLoginError("Your session has expired. Enter the PIN again.");
+  }, []);
+
   /* --- CELINA 1: DATABASE SYNCHRONIZATION --- */
   const loadAllData = useCallback(async () => {
     setLoading(true);
     try {
+      // 1 + 2 + 3. Clinical cases and all CMS settings are read by the server (Admin session).
+      const [reqRes, cfgRes] = await Promise.all([
+        adminFetch("/api/admin/requests"),
+        adminFetch("/api/admin/config"),
+      ]);
+
+      // Session expired: show the PIN screen and change nothing on the page.
+      // If the page never loaded, log-in loads it; otherwise typed text is kept.
+      if (reqRes.status === 401 || cfgRes.status === 401) {
+        handleSessionExpired(dataLoadedRef.current);
+        return;
+      }
+
+      // A failed read keeps the page defaults (same as before).
+      const reqJson = reqRes.ok
+        ? ((await reqRes.json().catch(() => null)) as { requests?: PatientRequest[] } | null)
+        : null;
+      const cfgJson = cfgRes.ok
+        ? ((await cfgRes.json().catch(() => null)) as { config?: Record<string, unknown> } | null)
+        : null;
+      const cfg: Record<string, unknown> = cfgJson?.config ?? {};
+      dataLoadedRef.current = true;
+
       // 1. Fetch Clinical Cases
-      const { data: reqs } = await supabase.from("patient_requests").select("*").order("created_at", { ascending: false });
-      setRequests(reqs || []);
-      
-      // 2. Fetch Pricing from 'site_config'
-      const { data: config } = await supabase.from("site_config").select("*").eq('key', 'pricing').single();
-      if (config && config.value) {
+      setRequests(reqJson?.requests || []);
+
+      // 2. Pricing from 'site_config'
+      const pricingValue = cfg.pricing as { normal?: string; priority?: string } | null | undefined;
+      if (pricingValue) {
         setPrices({
-          normal: config.value.normal || "33",
-          priority: config.value.priority || "66"
+          normal: pricingValue.normal || "33",
+          priority: pricingValue.priority || "66"
         });
       }
 
-      // 3. Fetch CMS content blocks
-      const { data: heroCfg } = await supabase
-        .from("site_config")
-        .select("value")
-        .eq("key", "hero_content")
-        .single();
-      const hv = heroCfg?.value as
+      // 3. CMS content blocks
+      const hv = cfg.hero_content as
         | { doctorPhotoUrl?: string; floatingMessage?: string }
         | undefined;
       if (hv?.doctorPhotoUrl) setHeroDoctorPhotoUrl(String(hv.doctorPhotoUrl));
       if (hv?.floatingMessage) setHeroText(String(hv.floatingMessage));
 
-      const { data: newsCfg } = await supabase
-        .from("site_config")
-        .select("value")
-        .eq("key", "clinical_news")
-        .single();
-      const nv = newsCfg?.value as { items?: unknown } | undefined;
+      const nv = cfg.clinical_news as { items?: unknown } | undefined;
       if (Array.isArray(nv?.items)) {
         const items = nv.items as Array<Partial<MedicineNews>>;
         // Map i popuni sva polja (body/image/video) ako postoje.
@@ -266,12 +309,7 @@ export default function AdminDashboard() {
         setMedicineNews(next);
       }
 
-      const { data: footerCfg } = await supabase
-        .from("site_config")
-        .select("value")
-        .eq("key", "footer_links")
-        .single();
-      const fv = footerCfg?.value as Partial<FooterLinks> | undefined;
+      const fv = cfg.footer_links as Partial<FooterLinks> | undefined;
       if (fv?.company && fv?.legal && fv?.resources) {
         setFooterLinks({
           company: fv.company,
@@ -280,12 +318,7 @@ export default function AdminDashboard() {
         } as FooterLinks);
       }
 
-      const { data: aboutCfg } = await supabase
-        .from("site_config")
-        .select("value")
-        .eq("key", "about_page")
-        .single();
-      const av = aboutCfg?.value as Partial<AboutPageCms> | undefined;
+      const av = cfg.about_page as Partial<AboutPageCms> | undefined;
       if (av) {
         setAboutCms({
           imageUrl: typeof av.imageUrl === "string" ? av.imageUrl : null,
@@ -293,12 +326,7 @@ export default function AdminDashboard() {
         });
       }
 
-      const { data: legalCfg } = await supabase
-        .from("site_config")
-        .select("value")
-        .eq("key", "legal_pages")
-        .single();
-      const lv = legalCfg?.value as Partial<LegalPagesCms> | undefined;
+      const lv = cfg.legal_pages as Partial<LegalPagesCms> | undefined;
       if (lv) {
         setLegalCms({
           termsAndConditions: typeof lv.termsAndConditions === "string" ? lv.termsAndConditions : "",
@@ -312,7 +340,7 @@ export default function AdminDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [DEFAULT_MEDICINE_NEWS]);
+  }, [DEFAULT_MEDICINE_NEWS, handleSessionExpired]);
 
   // [IZMENA vs Zlatni standard] Ranije je posle refresh-a uvek bio logout (useState(false)).
   // useLayoutEffect čita sessionStorage pre prvog crtanja da smanjimo treperenje ekrana.
@@ -343,9 +371,6 @@ export default function AdminDashboard() {
       cancelled = true;
     };
   }, []);
-
-  /** Set when the session expires, so logging in again does not overwrite typed text. */
-  const keepTypedDataRef = useRef(false);
 
   useEffect(() => {
     if (!isLoggedIn) return;
@@ -423,13 +448,26 @@ export default function AdminDashboard() {
     setPassInput("");
   };
 
-  /** The server refused the session cookie: ask for the PIN again. */
-  const handleSessionExpired = () => {
-    keepTypedDataRef.current = true;
-    clearAdminSession();
-    setIsLoggedIn(false);
-    setPassInput("");
-    setLoginError("Your session has expired. Enter the PIN again.");
+  /** Saves one site_config row through the server. A 401 shows the PIN screen; typed text is kept. */
+  const saveConfig = async (key: string, value: unknown) => {
+    const res = await adminFetch(
+      "/api/admin/config",
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, value }),
+      },
+      handleSessionExpired,
+    );
+    if (res.status === 401) {
+      throw new Error("Your session has expired. Nothing was saved. Enter the PIN again; your text is kept.");
+    }
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      throw new Error(
+        typeof errJson?.error === "string" ? errJson.error : `Save failed (${res.status})`,
+      );
+    }
   };
 
   /* --- CELINA 2: CMS ACTIONS (CLEAN SYNC) --- */
@@ -442,12 +480,7 @@ export default function AdminDashboard() {
         priority: prices.priority
       };
 
-      const { error } = await supabase.from("site_config").upsert({ 
-        key: 'pricing', 
-        value: cleanPricing 
-      }, { onConflict: 'key' });
-      
-      if (error) throw error;
+      await saveConfig("pricing", cleanPricing);
       alert("Success: Database cleaned and prices updated for live website.");
     } catch (err) {
       alert("Error: " + (err instanceof Error ? err.message : "Sync failed"));
@@ -464,11 +497,7 @@ export default function AdminDashboard() {
         doctorPhotoUrl: heroDoctorPhotoUrl,
         floatingMessage: heroText,
       };
-      const { error } = await supabase.from("site_config").upsert(
-        { key: "hero_content", value: cleanHero },
-        { onConflict: "key" },
-      );
-      if (error) throw error;
+      await saveConfig("hero_content", cleanHero);
       alert("Success: Hero content updated.");
     } catch (err) {
       alert("Error: " + (err instanceof Error ? err.message : "Sync failed"));
@@ -491,11 +520,7 @@ export default function AdminDashboard() {
         imageUrl: n.imageUrl,
         videoUrl: n.videoUrl,
       }));
-      const { error } = await supabase.from("site_config").upsert(
-        { key: "clinical_news", value: { items } },
-        { onConflict: "key" },
-      );
-      if (error) throw error;
+      await saveConfig("clinical_news", { items });
       alert("Success: Clinical news cards updated.");
     } catch (err) {
       alert("Error: " + (err instanceof Error ? err.message : "Sync failed"));
@@ -507,11 +532,7 @@ export default function AdminDashboard() {
   const handleSaveFooterLinks = async () => {
     setIsSending(true);
     try {
-      const { error } = await supabase.from("site_config").upsert(
-        { key: "footer_links", value: footerLinks },
-        { onConflict: "key" },
-      );
-      if (error) throw error;
+      await saveConfig("footer_links", footerLinks);
       alert("Success: Footer links updated.");
     } catch (err) {
       alert("Error: " + (err instanceof Error ? err.message : "Sync failed"));
@@ -523,11 +544,7 @@ export default function AdminDashboard() {
   const handleSaveAboutPage = async () => {
     setIsSending(true);
     try {
-      const { error } = await supabase.from("site_config").upsert(
-        { key: "about_page", value: aboutCms },
-        { onConflict: "key" },
-      );
-      if (error) throw error;
+      await saveConfig("about_page", aboutCms);
       alert("Success: About page updated.");
     } catch (err) {
       alert("Error: " + (err instanceof Error ? err.message : "Sync failed"));
@@ -539,11 +556,7 @@ export default function AdminDashboard() {
   const handleSaveLegalPages = async () => {
     setIsSending(true);
     try {
-      const { error } = await supabase.from("site_config").upsert(
-        { key: "legal_pages", value: legalCms },
-        { onConflict: "key" },
-      );
-      if (error) throw error;
+      await saveConfig("legal_pages", legalCms);
       alert("Success: Legal pages updated.");
     } catch (err) {
       alert("Error: " + (err instanceof Error ? err.message : "Sync failed"));
@@ -602,9 +615,17 @@ export default function AdminDashboard() {
     setIsSending(true);
     try {
       // The price is read again here so a report is never sent without it.
-      const price = await loadReportPrice(selectedPatient.urgency_level);
+      let expired = false;
+      const price = await loadReportPrice(selectedPatient.urgency_level, () => {
+        expired = true;
+        handleSessionExpired();
+      });
       if (!price) {
-        alert("Price could not be loaded. Report NOT sent. Please try again.");
+        alert(
+          expired
+            ? "Your session has expired. Report NOT sent. Enter the PIN again; your text is kept."
+            : "Price could not be loaded. Report NOT sent. Please try again.",
+        );
         return; // `finally` resets isSending
       }
       const packed = packReport(
