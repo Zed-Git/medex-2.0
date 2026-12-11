@@ -3,9 +3,9 @@
 // --- [FUNCTIONAL BLOCK: STRIPE AMOUNT WITHOUT DB `price` COLUMN] ---
 // [DODATO vs Zlatni Standard]
 // Some Supabase projects have no `price` column on `patient_requests`. We still need a
-// positive USD amount for Stripe. Resolution order:
-// 1) Explicit `price` from the client (when present and valid).
-// 2) Load `urgency_level` from the row + `site_config.pricing` (normal / priority).
+// positive USD amount for Stripe. The amount is always decided by the server:
+// `urgency_level` from the row + `site_config.pricing` (normal / priority).
+// A price sent by the browser is never used.
 // ---
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
@@ -19,18 +19,8 @@ export type ResolveCheckoutPriceResult =
  */
 export async function resolveCheckoutPriceUsd(options: {
   requestId: string | number;
-  /** When the client already knows the fee (e.g. legacy rows with a price field). */
-  clientPrice?: number;
 }): Promise<ResolveCheckoutPriceResult> {
-  const { requestId, clientPrice } = options;
-
-  if (
-    typeof clientPrice === "number" &&
-    !Number.isNaN(clientPrice) &&
-    clientPrice > 0
-  ) {
-    return { ok: true, usd: clientPrice };
-  }
+  const { requestId } = options;
 
   try {
     const admin = getSupabaseAdmin();

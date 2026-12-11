@@ -29,7 +29,6 @@ const checkoutSessionInitEmailSent = new Set<string>();
 interface CheckoutRequestBody {
   requestId?: string | number;
   patientName?: string;
-  price?: number;
   patientEmail?: string | null;
 }
 
@@ -44,7 +43,6 @@ export async function POST(request: Request) {
 
     const requestId = body.requestId;
     const patientName = body.patientName ?? "";
-    const clientPrice = body.price;
     const patientEmail = body.patientEmail ?? null;
 
     console.log(
@@ -61,17 +59,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Missing patientName" }, { status: 400 });
     }
 
-    const resolved = await resolveCheckoutPriceUsd({
-      requestId,
-      clientPrice:
-        typeof clientPrice === "number" && !Number.isNaN(clientPrice)
-          ? clientPrice
-          : undefined,
-    });
+    const resolved = await resolveCheckoutPriceUsd({ requestId });
     if (!resolved.ok) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
     const price = resolved.usd;
+    const unitAmount = Math.round(price * 100);
 
     const base = getNextAppPublicUrl();
     const idParam = encodeURIComponent(String(requestId));
@@ -95,7 +88,7 @@ export async function POST(request: Request) {
                 name: "PhD Cardiology Analysis Report",
                 description: `Clinical expert review — ${patientName.trim()}`,
               },
-              unit_amount: Math.round(price * 100),
+              unit_amount: unitAmount,
             },
             quantity: 1,
           },
@@ -107,7 +100,8 @@ export async function POST(request: Request) {
           category: "Cardiology_PhD_Report",
         },
       },
-      { idempotencyKey: `medex-embedded-checkout-${String(requestId)}` },
+      // The amount is part of the key: after a price change Stripe gets a new key, not an error.
+      { idempotencyKey: `medex-embedded-checkout-${String(requestId)}-${unitAmount}` },
     );
 
     if (!session.client_secret) {
