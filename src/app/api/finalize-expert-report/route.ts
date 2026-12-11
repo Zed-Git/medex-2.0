@@ -13,6 +13,7 @@ import { getNextAppPublicUrl } from "@/lib/public-app-url";
 import { resolveCheckoutPriceUsd } from "@/lib/checkout-pricing";
 import MedicalReportPDF from "@/components/MedicalReportPDF";
 import { sendReportReadyPaymentInviteEmails } from "@/lib/email-service";
+import { requireAdminSession } from "@/lib/admin-session";
 
 const PREVIEW_BUCKET = "medical-files";
 
@@ -24,6 +25,9 @@ interface Body {
 }
 
 export async function POST(req: Request) {
+  const denied = requireAdminSession(req);
+  if (denied) return denied;
+
   try {
     const raw: unknown = await req.json();
     if (typeof raw !== "object" || raw === null) {

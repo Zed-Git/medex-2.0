@@ -8,10 +8,14 @@
 
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
+import { requireAdminSession } from '@/lib/admin-session';
 
 const CMS_ASSETS_BUCKET = 'medical-files';
 
 export async function POST(req: Request) {
+  const denied = requireAdminSession(req);
+  if (denied) return denied;
+
   try {
     const form = await req.formData();
     const file = form.get('file');

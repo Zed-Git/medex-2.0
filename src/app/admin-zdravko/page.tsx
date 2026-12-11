@@ -17,6 +17,7 @@ import React, {
   useEffect,
   useLayoutEffect,
   ReactNode,
+  useRef,
   useState,
   useMemo,
 } from "react";
@@ -316,18 +317,43 @@ export default function AdminDashboard() {
   // [IZMENA vs Zlatni standard] Ranije je posle refresh-a uvek bio logout (useState(false)).
   // useLayoutEffect čita sessionStorage pre prvog crtanja da smanjimo treperenje ekrana.
   useLayoutEffect(() => {
+    let flagged = false;
     try {
-      if (sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY) === "1") {
-        setIsLoggedIn(true);
-      }
+      flagged = sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY) === "1";
     } catch {
       /* privatni režim / blokiran storage */
     }
-    setAuthReady(true);
+    if (!flagged) {
+      setAuthReady(true);
+      return;
+    }
+    // The tab flag alone is not enough: the server must still accept the session cookie.
+    let cancelled = false;
+    void fetch("/api/admin/verify-pin", { cache: "no-store" })
+      .then((res) => {
+        if (!cancelled && res.ok) setIsLoggedIn(true);
+      })
+      .catch(() => {
+        /* no connection: the PIN screen is shown */
+      })
+      .finally(() => {
+        if (!cancelled) setAuthReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  /** Set when the session expires, so logging in again does not overwrite typed text. */
+  const keepTypedDataRef = useRef(false);
+
   useEffect(() => {
-    if (isLoggedIn) loadAllData();
+    if (!isLoggedIn) return;
+    if (keepTypedDataRef.current) {
+      keepTypedDataRef.current = false;
+      return;
+    }
+    loadAllData();
   }, [isLoggedIn, loadAllData]);
 
   const persistAdminSession = () => {
@@ -368,6 +394,13 @@ export default function AdminDashboard() {
         return;
       }
 
+      if (res.status === 503 && data.error === "session_not_configured") {
+        setLoginError(
+          "Admin access is not configured on this server (missing ADMIN_SESSION_SECRET).",
+        );
+        return;
+      }
+
       if (res.ok && data.ok) {
         persistAdminSession();
         setIsLoggedIn(true);
@@ -383,9 +416,20 @@ export default function AdminDashboard() {
   };
 
   const handleAdminLogout = () => {
+    void fetch("/api/admin/verify-pin", { method: "DELETE" }).catch(() => {});
+    keepTypedDataRef.current = false;
     clearAdminSession();
     setIsLoggedIn(false);
     setPassInput("");
+  };
+
+  /** The server refused the session cookie: ask for the PIN again. */
+  const handleSessionExpired = () => {
+    keepTypedDataRef.current = true;
+    clearAdminSession();
+    setIsLoggedIn(false);
+    setPassInput("");
+    setLoginError("Your session has expired. Enter the PIN again.");
   };
 
   /* --- CELINA 2: CMS ACTIONS (CLEAN SYNC) --- */
@@ -513,6 +557,10 @@ export default function AdminDashboard() {
     fd.append("file", file);
     fd.append("prefix", prefix);
     const res = await fetch("/api/cms/upload", { method: "POST", body: fd });
+    if (res.status === 401) {
+      handleSessionExpired();
+      throw new Error("Your session has expired. Enter the PIN again, then repeat the upload.");
+    }
     const data: unknown = await res.json();
     const payload = data as { url?: string; error?: string; details?: string };
     if (!res.ok || !payload.url) {
@@ -580,6 +628,12 @@ export default function AdminDashboard() {
           references: packed.references,
         }),
       });
+
+      if (emailRes.status === 401) {
+        handleSessionExpired();
+        alert("Your session has expired. Report NOT sent. Enter the PIN again; your text is kept.");
+        return; // `finally` resets isSending
+      }
 
       if (!emailRes.ok) {
         const errJson: unknown = await emailRes.json().catch(() => null);

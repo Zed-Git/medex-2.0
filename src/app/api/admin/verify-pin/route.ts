@@ -3,6 +3,11 @@
 
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
+import {
+  clearAdminSessionCookie,
+  requireAdminSession,
+  setAdminSessionCookie,
+} from "@/lib/admin-session";
 
 function pinsEqual(provided: string, expected: string): boolean {
   try {
@@ -50,5 +55,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
 
-  return NextResponse.json({ ok: true });
+  const res = NextResponse.json({ ok: true });
+  if (!setAdminSessionCookie(res)) {
+    return NextResponse.json(
+      { ok: false, error: "session_not_configured" },
+      { status: 503 },
+    );
+  }
+  return res;
+}
+
+/** "Am I still logged in?" — used when the Admin page is reloaded. */
+export async function GET(req: Request) {
+  return requireAdminSession(req) ?? NextResponse.json({ ok: true });
+}
+
+/** Logout: the cookie is HttpOnly, so only the server can remove it. */
+export async function DELETE() {
+  const res = NextResponse.json({ ok: true });
+  clearAdminSessionCookie(res);
+  return res;
 }
