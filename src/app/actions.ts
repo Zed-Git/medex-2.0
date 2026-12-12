@@ -20,6 +20,7 @@
 // forme — zahtev je već u bazi.
 // =============================================================================
 
+import { randomUUID } from "crypto";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { sendRequestSubmissionEmails } from "@/lib/email-service";
 
@@ -75,7 +76,7 @@ export async function submitMedicalRequest(formData: FormData) {
 
     if (file && file.size > 0) {
       const fileExt = file.name.split(".").pop();
-      const fileName = `${Date.now()}.${fileExt}`;
+      const fileName = `${Date.now()}-${randomUUID()}.${fileExt}`;
 
       const { error: uploadError } = await admin.storage
         .from("medical-files")

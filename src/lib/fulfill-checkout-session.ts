@@ -8,6 +8,7 @@
 import type Stripe from "stripe";
 import { renderToBuffer } from "@react-pdf/renderer";
 import React from "react";
+import { randomUUID } from "crypto";
 import MedicalReportPDF, {
   type MedicalReportPDFProps,
 } from "@/components/MedicalReportPDF";
@@ -114,7 +115,7 @@ export async function fulfillCheckoutSessionCompleted(
       finalDocument as Parameters<typeof renderToBuffer>[0],
     );
 
-    const finalPath = `final-report-request-${numericRequestId}.pdf`;
+    const finalPath = `final-report-request-${numericRequestId}-${randomUUID()}.pdf`;
 
     const { error: uploadError } = await supabase.storage
       .from(FINAL_PDF_STORAGE_BUCKET)

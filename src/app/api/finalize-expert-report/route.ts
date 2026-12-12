@@ -7,6 +7,7 @@
 
 import { NextResponse } from "next/server";
 import React from "react";
+import { randomUUID } from "crypto";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { getNextAppPublicUrl } from "@/lib/public-app-url";
@@ -93,7 +94,7 @@ export async function POST(req: Request) {
         doc as Parameters<typeof renderToBuffer>[0],
       );
 
-      const path = `preview-report-request-${requestId}.pdf`;
+      const path = `preview-report-request-${requestId}-${randomUUID()}.pdf`;
       const { error: upErr } = await admin.storage
         .from(PREVIEW_BUCKET)
         .upload(path, buf, {
