@@ -19,8 +19,8 @@ export type EmailTemplateProps = {
   pdfUrl: string | null;
   baseUrl: string;
   /**
-   * [DODATO] Puna URL adresa ka /success?id= kada je mode `report-ready-payment`.
-   * Bez ovoga koristi se fallback iz baseUrl + requestId.
+   * [DODATO] Puna URL adresa ka /success?id=&t= kada je mode `report-ready-payment`.
+   * Bez ovoga dugme vodi na početnu: link bez tokena se ne šalje.
    */
   portalPaymentUrl?: string;
 };
@@ -52,7 +52,7 @@ export default function EmailTemplate(props: EmailTemplateProps) {
   const paymentPortalUrl =
     portalPaymentUrl && portalPaymentUrl.startsWith("http")
       ? portalPaymentUrl
-      : `${root}/success?id=${encodeURIComponent(requestId)}`;
+      : homeUrl;
 
   let primaryHref: string;
   let ctaLabel: string;

@@ -16,6 +16,7 @@ import { sendCheckoutSessionInitEmails } from "@/lib/email-service";
 import { getNextAppPublicUrl } from "@/lib/public-app-url";
 import { resolveCheckoutPriceUsd } from "@/lib/checkout-pricing";
 import { getStripe } from "@/lib/stripe-server";
+import { buildReportLinkQuery, requireReportToken } from "@/lib/report-link";
 
 // [KOREKCIJA 2026] Embedded Checkout često pozove fetchClientSecret više puta; idempotencija vraća istu sesiju,
 // ali bi inače poslali više istih admin mejlova. Jedan mejl po Stripe session.id po životu procesa.
@@ -30,6 +31,8 @@ interface CheckoutRequestBody {
   requestId?: string | number;
   patientName?: string;
   patientEmail?: string | null;
+  /** Secret link token for this requestId. */
+  t?: string;
 }
 
 // --- [FUNCTIONAL BLOCK: POST HANDLER] ---
@@ -54,6 +57,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Missing requestId" }, { status: 400 });
     }
 
+    const denied = requireReportToken(requestId, body.t);
+    if (denied) return denied;
+
     if (!patientName.trim()) {
       console.error("[checkout] Missing patientName.");
       return NextResponse.json({ error: "Missing patientName" }, { status: 400 });
@@ -67,7 +73,8 @@ export async function POST(request: Request) {
     const unitAmount = Math.round(price * 100);
 
     const base = getNextAppPublicUrl();
-    const idParam = encodeURIComponent(String(requestId));
+    // Not null here: requireReportToken already checked the secret and the ID.
+    const reportLinkQuery = buildReportLinkQuery(requestId);
 
     // --- [FUNCTIONAL BLOCK: STRIPE CHECKOUT SESSION — EMBEDDED] ---
     // [IZMENA vs Zlatni standard] ui_mode: embedded — forma plaćanja na našem sajtu
@@ -94,14 +101,15 @@ export async function POST(request: Request) {
           },
         ],
         mode: "payment",
-        return_url: `${base}/success?id=${idParam}&session_id={CHECKOUT_SESSION_ID}`,
+        return_url: `${base}/success?${reportLinkQuery}&session_id={CHECKOUT_SESSION_ID}`,
         metadata: {
           requestId: String(requestId),
           category: "Cardiology_PhD_Report",
         },
       },
       // The amount is part of the key: after a price change Stripe gets a new key, not an error.
-      { idempotencyKey: `medex-embedded-checkout-${String(requestId)}-${unitAmount}` },
+      // v2: return_url now carries the link token, so keys used before must not be reused.
+      { idempotencyKey: `medex-embedded-checkout-v2-${String(requestId)}-${unitAmount}` },
     );
 
     if (!session.client_secret) {

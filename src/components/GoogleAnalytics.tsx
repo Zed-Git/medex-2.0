@@ -1,8 +1,12 @@
 "use client";
 
 import Script from "next/script";
+import { usePathname } from "next/navigation";
 
 const GA_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+
+/** Their URLs carry the secret report token, which must not reach Google. */
+const PRIVATE_PATHS = ["/success", "/pay"];
 
 /**
  * Google Analytics 4 — učitava gtag.js samo kad je NEXT_PUBLIC_GA_MEASUREMENT_ID setovan.
@@ -10,7 +14,8 @@ const GA_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
  * Postavi NEXT_PUBLIC_GA_MEASUREMENT_ID=G-XXXXXXXXXX u Vercel → Settings → Environment Variables (Production).
  */
 export default function GoogleAnalytics() {
-  if (!GA_ID) return null;
+  const pathname = usePathname();
+  if (!GA_ID || PRIVATE_PATHS.includes(pathname)) return null;
 
   return (
     <>

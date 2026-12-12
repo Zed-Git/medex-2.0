@@ -5,7 +5,6 @@
 // --- [FUNCTIONAL BLOCK: IMPORTS] ---
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import Link from 'next/link';
 
 // --- [FUNCTIONAL BLOCK: TYPES] ---
@@ -18,13 +17,26 @@ type PatientRequest = {
   price: number | string | null;
   analysis_preview_url: string | null;
   analysis_pdf_url: string | null;
-  created_at: string;
 };
+
+/** Reads the report through the server, which checks the link token. Returns null if refused. */
+async function loadReport(requestId: string, token: string): Promise<PatientRequest | null> {
+  const res = await fetch('/api/report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: requestId, t: token }),
+  });
+  if (!res.ok) return null;
+  const payload = (await res.json()) as { request?: PatientRequest };
+  return payload.request ?? null;
+}
 
 // --- [FUNCTIONAL BLOCK: COMPONENT STATE] ---
 function SuccessPageContent() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get('id');
+  /** Secret link token; without a valid one the server returns nothing. */
+  const token = searchParams.get('t');
   /** Stripe Embedded Checkout dodaje `session_id` na return_url — koristi se za potvrdu ako webhook kasni. */
   const stripeSessionId = searchParams.get('session_id');
   /** Sprečava dupli verify za isti par id+session; novi session_id ponovo pokreće verify. */
@@ -44,19 +56,19 @@ function SuccessPageContent() {
         setLoading(false);
         return;
       }
+      if (!token) {
+        setError('This link is not valid. Please use the latest link from your e-mail.');
+        setLoading(false);
+        return;
+      }
 
       try {
-        const { data, error } = await supabase
-          .from('patient_requests')
-          .select('*')
-          .eq('id', requestId)
-          .single();
+        const data = await loadReport(requestId, token);
 
-        if (error) {
-          console.error('Error fetching patient request:', error);
+        if (!data) {
           setError('Unable to load your analysis. Please try again later.');
         } else {
-          setRequest(data as PatientRequest);
+          setRequest(data);
         }
       } catch (err: unknown) {
         // --- [FIXED - Replaced any → unknown + safe narrowing] ---
@@ -72,11 +84,11 @@ function SuccessPageContent() {
     }
 
     fetchRequest();
-  }, [requestId]);
+  }, [requestId, token]);
 
   // [DODATO 2026] Fulfillment kao webhook + kratki retry (Stripe ponekad kasni sa `payment_status` u API-ju).
   useEffect(() => {
-    if (!requestId || !stripeSessionId) return;
+    if (!requestId || !token || !stripeSessionId) return;
     const verifyKey = `${requestId}:${stripeSessionId}`;
     if (verifyReturnKeyDone.current === verifyKey) return;
     verifyReturnKeyDone.current = verifyKey;
@@ -92,16 +104,13 @@ function SuccessPageContent() {
             body: JSON.stringify({
               sessionId: stripeSessionId,
               requestId,
+              t: token,
             }),
           });
           if (res.ok) {
-            const { data, error: qErr } = await supabase
-              .from('patient_requests')
-              .select('*')
-              .eq('id', requestId)
-              .single();
-            if (!qErr && data) {
-              setRequest(data as PatientRequest);
+            const data = await loadReport(requestId, token);
+            if (data) {
+              setRequest(data);
             }
             return;
           }
@@ -118,12 +127,12 @@ function SuccessPageContent() {
         if (attempt < 4) await sleep(2000);
       }
     })();
-  }, [requestId, stripeSessionId]);
+  }, [requestId, token, stripeSessionId]);
 
   // After Stripe redirect, the webhook often arrives a second later — first paint can still
   // show status `completed` (report ready) instead of `paid`. Poll briefly until DB catches up.
   useEffect(() => {
-    if (!requestId || !request) return;
+    if (!requestId || !token || !request) return;
     if (request.status === 'paid') return;
 
     let attempts = 0;
@@ -137,14 +146,10 @@ function SuccessPageContent() {
         return;
       }
       try {
-        const { data, error } = await supabase
-          .from('patient_requests')
-          .select('*')
-          .eq('id', requestId)
-          .single();
-        if (!error && data) {
-          setRequest(data as PatientRequest);
-          if ((data as PatientRequest).status === 'paid') {
+        const data = await loadReport(requestId, token);
+        if (data) {
+          setRequest(data);
+          if (data.status === 'paid') {
             clearInterval(id);
           }
         }
@@ -157,7 +162,7 @@ function SuccessPageContent() {
     // `request` omitted on purpose: we only want to (re)start polling when id or payment status changes,
     // not when the same row is refetched with identical status.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
-  }, [requestId, request?.status]);
+  }, [requestId, token, request?.status]);
 
   // [DODATO vs Zlatni standard] Pre uplate: transparentni sloj hvata wheel/touch; passive:false je
   // neophodan da preventDefault stvarno zaustavi skrolovanje unutar ugrađenog PDF pregledača.
@@ -411,7 +416,7 @@ function SuccessPageContent() {
                   </p>
                   {canStartCheckout && (
                     <Link
-                      href={`/pay?requestId=${encodeURIComponent(String(request.id))}`}
+                      href={`/pay?requestId=${encodeURIComponent(String(request.id))}&t=${encodeURIComponent(token ?? '')}`}
                       className="inline-flex w-full sm:w-auto items-center justify-center rounded-md bg-[#2E5481] px-5 py-3 text-sm font-semibold text-white shadow hover:bg-[#1e3a5f]"
                     >
                       Proceed to secure payment (Stripe)

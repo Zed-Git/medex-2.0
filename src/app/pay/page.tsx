@@ -16,7 +16,6 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { loadStripe } from '@stripe/stripe-js';
 import type { StripeEmbeddedCheckout } from '@stripe/stripe-js';
-import { supabase } from '@/lib/supabase';
 import PaymentFlowShell from '@/components/PaymentFlowShell';
 
 type PatientRequest = {
@@ -31,6 +30,8 @@ type PatientRequest = {
 function PayPageInner() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get('requestId');
+  /** Secret link token; without a valid one the server returns nothing. */
+  const token = searchParams.get('t');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +51,7 @@ function PayPageInner() {
   }, [requestId]);
 
   useEffect(() => {
-    if (!requestId) {
+    if (!requestId || !token) {
       setError('Missing request ID. Open this page from your report link.');
       setLoading(false);
       return;
@@ -59,19 +60,22 @@ function PayPageInner() {
     let cancelled = false;
     (async () => {
       try {
-        const { data, error: rowError } = await supabase
-          .from('patient_requests')
-          .select('*')
-          .eq('id', requestId)
-          .single();
+        // Read through the server, which checks the link token.
+        const res = await fetch('/api/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: requestId, t: token }),
+        });
+        const payload = res.ok
+          ? ((await res.json()) as { request?: PatientRequest })
+          : null;
         if (cancelled) return;
-        if (rowError || !data) {
+        if (!payload?.request) {
           setError('Unable to load your request.');
           setLoading(false);
           return;
         }
-        const row = data as PatientRequest;
-        setRequest(row);
+        setRequest(payload.request);
       } catch {
         if (!cancelled) setError('Unexpected error while loading your request.');
       } finally {
@@ -82,7 +86,7 @@ function PayPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [requestId]);
+  }, [requestId, token]);
 
   const isPaid = request?.status === 'paid';
   const hasPreview = !!request?.analysis_preview_url;
@@ -123,6 +127,7 @@ function PayPageInner() {
 
             const body: Record<string, unknown> = {
               requestId: r.id,
+              t: token,
               patientName: r.patient_name?.trim() || 'Patient',
               patientEmail: r.patient_email?.trim() || null,
             };
@@ -179,13 +184,14 @@ function PayPageInner() {
       checkoutRef.current?.destroy();
       checkoutRef.current = null;
     };
-  }, [canPay, requestId, checkoutEpoch]);
+  }, [canPay, requestId, token, checkoutEpoch]);
 
-  const backHref = requestId
-    ? `/success?id=${encodeURIComponent(requestId)}`
-    : '/';
+  const backHref =
+    requestId && token
+      ? `/success?id=${encodeURIComponent(requestId)}&t=${encodeURIComponent(token)}`
+      : '/';
 
-  if (!requestId) {
+  if (!requestId || !token) {
     return (
       <PaymentFlowShell>
         <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center px-4 py-16">

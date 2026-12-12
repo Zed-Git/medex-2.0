@@ -15,6 +15,7 @@ import { resolveCheckoutPriceUsd } from "@/lib/checkout-pricing";
 import MedicalReportPDF from "@/components/MedicalReportPDF";
 import { sendReportReadyPaymentInviteEmails } from "@/lib/email-service";
 import { requireAdminSession } from "@/lib/admin-session";
+import { buildReportLinkQuery } from "@/lib/report-link";
 
 const PREVIEW_BUCKET = "medical-files";
 
@@ -51,6 +52,16 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "Clinical findings (analysis) are required." },
         { status: 400 },
+      );
+    }
+
+    // Checked before anything is saved or sent: no e-mail may leave without a link token.
+    const reportLinkQuery = buildReportLinkQuery(requestId);
+    if (!reportLinkQuery) {
+      console.error("[finalize-expert-report] REPORT_LINK_SECRET missing or invalid requestId.");
+      return NextResponse.json(
+        { error: "Report link is not configured (REPORT_LINK_SECRET). Nothing was saved or sent." },
+        { status: 503 },
       );
     }
 
@@ -141,7 +152,7 @@ export async function POST(req: Request) {
       : "See your private report page for the current fee.";
 
     const base = getNextAppPublicUrl();
-    const portalPaymentUrl = `${base.replace(/\/$/, "")}/success?id=${encodeURIComponent(String(requestId))}`;
+    const portalPaymentUrl = `${base.replace(/\/$/, "")}/success?${reportLinkQuery}`;
 
     const emailOutcome = await sendReportReadyPaymentInviteEmails({
       patientName: r.patient_name ?? "Patient",

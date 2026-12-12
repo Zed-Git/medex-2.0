@@ -13,10 +13,12 @@ import {
   fulfillCheckoutSessionCompleted,
   isStripeCheckoutSessionPaid,
 } from "@/lib/fulfill-checkout-session";
+import { requireReportToken } from "@/lib/report-link";
 
 interface Body {
   sessionId?: string;
   requestId?: string;
+  t?: string;
 }
 
 export async function POST(request: Request) {
@@ -37,6 +39,9 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+
+  const denied = requireReportToken(requestId, body.t);
+  if (denied) return denied;
 
   try {
     const session = await getStripe().checkout.sessions.retrieve(sessionId);
